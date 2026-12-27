@@ -56,7 +56,7 @@ The system uses server-side guardrails to protect users from allergen conflicts,
 | M3 | MCP server and typed tool schemas | Done |
 | M4 | Genie AI agent and multi-turn conversations | Done |
 | M5 | Server-side safety guardrails | Done |
-| M6 | Evaluation framework and sample intents | Implemented; full post-fix rerun pending |
+| M6 | Evaluation framework and sample intents | Implemented|
 | G1 | Streaming chat and tool-call trace | Implemented |
 | G2 | Preference memory and usual-order suggestions | Implemented |
 | G3 | Live order tracking using SSE | Implemented |
@@ -64,7 +64,7 @@ The system uses server-side guardrails to protect users from allergen conflicts,
 | Bonus | Hinglish conversational support | Implemented |
 | Bonus | Time-of-day food suggestions | Implemented |
 | Bonus | Weather-based suggestions | Implemented |
-| Bonus | Group ordering |  implemented |
+
 
 The above describes the implemented code. Availability of individual features in the live deployment depends on the deployed build and environment configuration.
 
