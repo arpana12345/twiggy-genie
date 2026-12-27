@@ -5,7 +5,7 @@ import { GenieChat } from "@/components/chat/GenieChat";
 
 export default function ChatPage() {
   return (
-    <div className="grid flex-1 items-start gap-6 lg:grid-cols-[1fr_340px]">
+    <div className="grid flex-1 grid-cols-1 items-start gap-6 lg:grid-cols-[1fr_340px]">
       <GenieChat />
       <CartPanel />
     </div>

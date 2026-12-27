@@ -10,8 +10,19 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 export type Check = (name: string, cond: unknown, detail?: unknown) => void;
 export type R = { isError: boolean; data: any; text: string };
 
+/** Successful results that don't match the tool's full output schema (checked at the end). */
+const schemaMisses: string[] = [];
+const toolsSeenOk = new Set<string>();
+
 export async function call(c: Client, name: string, args: Record<string, unknown> = {}): Promise<R> {
   const r: any = await c.callTool({ name, arguments: args });
+  if (!r.isError) {
+    const { getTool } = await import("../../src/lib/tools/registry");
+    const { successSchema } = await import("../../src/lib/tools/output-schemas");
+    const parsed = successSchema(getTool(name)!.output).safeParse(r.structuredContent);
+    toolsSeenOk.add(name);
+    if (!parsed.success) schemaMisses.push(`${name}: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
+  }
   return { isError: Boolean(r.isError), data: r.structuredContent, text: r.content?.[0]?.text ?? "" };
 }
 const code = (r: R) => r.data?.error?.code;
@@ -39,6 +50,9 @@ export async function runToolChecks(opts: {
   check("lists exactly the 11 tools", JSON.stringify(names) === JSON.stringify(EXPECTED_TOOLS), names);
   check("every tool has a description", tools.every((x) => (x.description ?? "").length > 30));
   check("every tool has an input schema", tools.every((x) => x.inputSchema?.type === "object"));
+  check("every tool has a typed output schema (plus the error shape)",
+    tools.every((x) => x.outputSchema?.type === "object" && Object.keys(x.outputSchema.properties ?? {}).length > 2 && "error" in (x.outputSchema.properties ?? {})),
+    tools.filter((x) => !x.outputSchema).map((x) => x.name));
   const ann = (n: string) => tools.find((x) => x.name === n)?.annotations;
   check("search/menu/view/track/list are read-only",
     ["search_restaurants", "get_menu", "view_cart", "track_order", "list_orders"].every((n) => ann(n)?.readOnlyHint));
@@ -224,4 +238,10 @@ export async function runToolChecks(opts: {
   await call(A, "add_to_cart", { dish_id: cheap.id });
   const clr = await call(A, "clear_cart");
   check("clear_cart empties the cart", !clr.isError && (clr.data?.item_count ?? 0) === 0, clr.data);
+
+  // ------------------------------------------------------------ output schemas
+  section("output schemas");
+  check("every successful result matched its full output schema", schemaMisses.length === 0, schemaMisses);
+  const unseen = EXPECTED_TOOLS.filter((n) => !toolsSeenOk.has(n));
+  check("all 11 tools were checked that way", unseen.length === 0, unseen);
 }

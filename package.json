@@ -20,6 +20,8 @@
     "genie:convos": "tsx scripts/genie-conversations.ts",
     "evals:feasibility": "tsx scripts/evals/feasibility.ts",
     "evals": "tsx scripts/evals/run-evals.ts",
+    "test:hidden": "tsx scripts/test-hidden.ts",
+    "test:extras": "tsx scripts/test-extras.ts",
     "test:evals": "tsx scripts/test-evals.ts",
     "evals:report": "tsx scripts/evals/regrade.ts",
     "check:env": "tsx scripts/check-env.ts",

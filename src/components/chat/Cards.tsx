@@ -3,7 +3,8 @@
 //   PreviewCard - from preview_order: what will be ordered, with [Yes, place it] [Change something].
 //                 The Yes button only SENDS a message; the yes gate on the server still checks it.
 //   OrderCard   - from place_order / track_order / cancel_order: id, status, ETA, [Track] [Cancel].
-import { yesMessage, type OrderData, type PreviewData } from "@/lib/client/chat-display";
+import { useEffect, useState } from "react";
+import { DATA_CHANGED_EVENT, yesMessage, type OrderData, type PreviewData } from "@/lib/client/chat-display";
 import { Button } from "../ui";
 
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
@@ -75,7 +76,41 @@ const STATUS_STYLE: Record<string, string> = {
   CANCELLED: "bg-zinc-200 text-zinc-700",
 };
 
-export function OrderCard({ order, live, onSend }: { order: OrderData; live: boolean; onSend: (text: string) => void }) {
+const STAGES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
+const isOver = (status: string) => status === "DELIVERED" || status === "CANCELLED";
+
+/** Follows an order over Server-Sent Events until it is delivered or cancelled. EventSource reconnects by itself. */
+function useLiveOrder(order: OrderData, follow: boolean): OrderData {
+  const [pushed, setPushed] = useState<OrderData | null>(null);
+  const over = isOver(order.status);
+  useEffect(() => {
+    if (!follow || over) return;
+    const source = new EventSource(`/api/orders/${encodeURIComponent(order.order_id)}/stream`);
+    source.addEventListener("order", (e) => {
+      const next = JSON.parse((e as MessageEvent<string>).data) as OrderData;
+      setPushed(next);
+      window.dispatchEvent(new Event(DATA_CHANGED_EVENT)); // the orders panel follows along
+      if (isOver(next.status)) source.close();
+    });
+    return () => source.close();
+  }, [follow, over, order.order_id]);
+  return over ? order : (pushed ?? order);
+}
+
+export function OrderCard({
+  order: shown,
+  live,
+  follow,
+  onSend,
+}: {
+  order: OrderData;
+  live: boolean;
+  /** Only the newest order card in the chat keeps a live connection. */
+  follow: boolean;
+  onSend: (text: string) => void;
+}) {
+  const order = useLiveOrder(shown, follow);
+  const stage = STAGES.indexOf(order.status);
   const eta = order.estimated_delivery_at
     ? new Date(order.estimated_delivery_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })
     : null;
@@ -94,6 +129,16 @@ export function OrderCard({ order, live, onSend }: { order: OrderData; live: boo
       </p>
       {order.status !== "CANCELLED" && order.status !== "DELIVERED" && eta && (
         <p className="mt-0.5 text-zinc-600">🛵 Expected around {eta} IST</p>
+      )}
+      {stage >= 0 && (
+        <div className="mt-2" role="status" aria-label={`Order status: ${order.status.replace(/_/g, " ").toLowerCase()}`}>
+          <div className="flex gap-1" aria-hidden>
+            {STAGES.map((s, i) => (
+              <span key={s} className={`h-1.5 flex-1 rounded-full ${i <= stage ? "bg-green-500" : "bg-zinc-200"}`} />
+            ))}
+          </div>
+          {follow && !isOver(order.status) && <p className="mt-1 text-[11px] text-zinc-400">Live: updates by itself.</p>}
+        </div>
       )}
       {live && (
         <div className="mt-2 flex flex-wrap gap-2">

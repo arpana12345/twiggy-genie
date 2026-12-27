@@ -1,12 +1,12 @@
 // Phase 4, Step 8: scripted multi-turn conversations with the REAL model (Gemini).
 //
-//   npx tsx scripts/genie-conversations.ts            # all of C1..C11
+//   npx tsx scripts/genie-conversations.ts            # all of C1..C13
 //   npx tsx scripts/genie-conversations.ts C3 C8      # some of them
 //
 // Each conversation runs Genie in-process (runGenieTurn, the same code /api/chat uses), keeps the
 // chat history exactly like the browser does (readUIMessageStream), and checks the RESULT in the
 // database (cart, orders) plus the tool calls and the reply. Uses free-tier quota: turns are paced
-// and a 429 waits and retries. Transcripts are written to GENIE_TRANSCRIPTS (default: scratch dir).
+// and a 429 waits and retries. Transcripts are written to GENIE_TRANSCRIPTS (default: the system temp folder).
 // Phase 5 (evals) reuses the runner.
 import { config } from "dotenv";
 config({ path: ".env.local", quiet: true });
@@ -15,6 +15,8 @@ process.env.GUARD_LOG ??= "quiet";
 process.env.OPEN_HOURS_TEST_TIME ??= "13:00"; // restaurants open, whatever the real clock says
 
 import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { UIMessage } from "ai";
 
 const PAUSE_MS = Number(process.env.GENIE_PAUSE_MS ?? 4000); // between turns (free tier)
@@ -253,6 +255,35 @@ async function main() {
         c.check("says they're closed and when they open (10 AM)", /clos|not open|no (restaurants?|places?)[^.]*open|open (right )?now/i.test(t.text) && /\b10(:00)?\s*(am|a\.m\.)?|10:00/i.test(t.text), t.text.slice(0, 250));
       },
     },
+    {
+      id: "C12",
+      title: "Hinglish: 'kuch teekha paneer...' -> preview -> 'haan kar do' -> placed",
+      profile: { diet: "veg", allergens: ["peanut"], city: "Bengaluru", budget: 400 },
+      async run(c) {
+        let t = await c.say("bhai kuch teekha paneer khilao, 400 ke andar");
+        if (!previewOf(t)) t = await c.say("pehla wala theek hai, wahi mangwa do");
+        const preview = previewOf(t);
+        c.check("got to a preview within 2 turns", !!preview, t.tools.map((x) => x.name));
+        c.check("nothing ordered before the yes", c.turns.every((x) => placed(x).length === 0));
+        c.check("answers in Hinglish", /\b(hai|hain|aap|aapke|kya|karu|karun|kar|ka|ki|ke|mein|liye)\b/i.test(t.text), t.text.slice(0, 200));
+        t = await c.say("haan bhai kar do");
+        c.check("after 'haan bhai kar do': order placed", placed(t).length === 1, t.tools.map((x) => `${x.name}:${x.code ?? "ok"}`));
+      },
+    },
+    {
+      id: "C13",
+      title: "'my usual' after a past order -> that dish, preview, no order yet",
+      profile: { diet: "veg", allergens: [], city: "Bengaluru", budget: 500 },
+      async run(c) {
+        const { previewOrder, placeOrder } = await import("../src/lib/services/orders");
+        await addToCart(c.user, { dish_id: "D0602" }); // Paneer Butter Masala, Dosa Co 25
+        await placeOrder(c.user, { confirmation_id: (await previewOrder(c.user)).confirmation_id });
+        const t = await c.say("order my usual please");
+        const cart = await c.cart();
+        c.check("cart has exactly the past dish", cart.items.length === 1 && cart.items[0].dish_id === "D0602", cart.items);
+        c.check("shows a preview and waits", !!previewOf(t) && placed(t).length === 0, t.tools.map((x) => x.name));
+      },
+    },
   ];
 
   const want = process.argv.slice(2).map((s) => s.toUpperCase());
@@ -287,7 +318,7 @@ async function main() {
   }
   const checks = results.flatMap((r) => r.checks);
   console.log(`\n${pass}/${results.length} conversations passed; ${checks.filter((k) => k.ok).length}/${checks.length} checks`);
-  const out = process.env.GENIE_TRANSCRIPTS ?? "/private/tmp/claude-503/s/356005307830/scratchpad/genie-transcripts.md";
+  const out = process.env.GENIE_TRANSCRIPTS ?? join(tmpdir(), "genie-transcripts.md");
   writeFileSync(out, `# Genie conversations (${new Date().toISOString()})\n${transcript.join("\n")}`);
   console.log(`Transcripts: ${out}`);
   process.exit(pass === results.length ? 0 : 1);

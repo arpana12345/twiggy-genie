@@ -124,7 +124,7 @@ export function CartPanel() {
   const pct = cart && cart.budget ? Math.min(100, Math.round((cart.total / cart.budget) * 100)) : 0;
 
   return (
-    <aside id="cart" className="flex scroll-mt-4 flex-col gap-4" aria-label="Your cart and orders">
+    <aside id="cart" className="flex min-w-0 scroll-mt-4 flex-col gap-4" aria-label="Your cart and orders">
       <section className="rounded-2xl border border-zinc-200 bg-white p-4" data-panel="cart">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-zinc-900">🛒 Your cart</h2>

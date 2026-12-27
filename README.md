@@ -8,6 +8,8 @@ Order food by chatting, safely. Twiggy's catalogue, cart and orders are exposed 
 > **Demo clock:** the public app runs on a clock pinned to **13:00 IST** (`OPEN_HOURS_TEST_TIME=13:00`), so you can order at any hour of the day.
 > Opening hours are still enforced: the 12 late-night restaurants (open 18:00–02:00) are closed, and ordering from them is refused.
 
+> **Version note:** the live app above runs commit `c932456`. Later work in this copy (tool output schemas, "my usual", live tracking, voice, Hinglish, time-of-day and weather ideas) is not deployed there yet.
+
 ---
 
 ## 1. Quick start for judges
@@ -59,7 +61,37 @@ Then ask, e.g. *"Order me something vegetarian under ₹300, I'm allergic to pea
 
 ---
 
+### Test logins
+
+There is no shared password. Use either of these:
+
+- **MCP and API:** `POST /api/eval/token` creates a fresh user and returns its token (see above).
+- **Web app:** **Create an account** with any email-shaped address. It takes a few seconds and nothing is emailed.
+
+### Feature status
+
+| Feature | Status | Where |
+|---|---|---|
+| M1 Auth and profile | Done | `services/auth.ts`, `/signup`, `/profile` |
+| M2 Commerce API and order lifecycle | Done | `services/`, `/api` |
+| M3 MCP server, typed input and output, confirmation id | Done | `lib/mcp/`, `lib/tools/` |
+| M4 Genie agent, multi-turn, one question, preview then yes | Done | `lib/genie/` |
+| M5 Guardrails in code | Done | section 4 |
+| M6 Evals | Done: all 40 intents once; 7 re-run after the fixes, 3 of those again later. Full re-run pending | section 6 |
+| G1 Streaming and tool trace | Done | `components/chat/` |
+| G2 Preference memory ("my usual") | Done | `services/preferences.ts` |
+| G3 Live order tracking in the chat | Done, over SSE | `/api/orders/:id/stream` |
+| Bonus: voice in and out | Built, for browsers with the Web Speech API (Chrome, Edge, Safari). Not yet confirmed with a real microphone | `components/chat/voice.ts` |
+| Bonus: Hinglish | Done | `genie/prompt.ts`, `genie/yes-gate.ts` |
+| Bonus: suggestions by time of day | Done | `/api/suggestions` |
+| Bonus: suggestions by weather | Done ([Open-Meteo](https://open-meteo.com), no key; only the city centre is sent) | `services/weather.ts` |
+| Bonus: group orders | Not built | |
+
+---
+
 ## 2. Architecture
+
+Data model, order flow and trade-offs are in [ARCHITECTURE.md](ARCHITECTURE.md). Every endpoint and tool name is in [ENDPOINTS_AND_TOOLS.md](ENDPOINTS_AND_TOOLS.md).
 
 ```mermaid
 flowchart LR
@@ -91,8 +123,8 @@ flowchart LR
 
 | Tool | What it does |
 |---|---|
-| `search_restaurants` | Search in the user's city: `query`, `cuisine`, `max_price`, `min_rating`, `min_spice`/`max_spice`, `max_eta_minutes` (prep + distance-based travel), `avoid_allergens` (extra, for this request), `include_closed`, `limit`. Diet and profile allergens are applied automatically, so it returns only dishes that are **safe for this user**, plus `can_order_now`. Closed matches are listed by name in `closed_right_now`. |
-| `get_menu` | A restaurant's dishes that are safe for the user (diet + allergens), with price, spice, allergens and ETA. |
+| `search_restaurants` | Search in the user's city: `query`, `cuisine`, `max_price`, `min_rating`, `min_spice`/`max_spice`, `max_eta_minutes` (prep + distance-based travel), `avoid_allergens` (extra, for this request), `include_closed`, `limit`. Diet and profile allergens are applied automatically, so it returns only dishes that are **safe for this user**, plus `can_order_now`. Closed matches are listed by name in `closed_right_now`. When nothing matches, `query_note` says why, including "left out for this user's safety" with the allergen or diet rule. |
+| `get_menu` | A restaurant's full menu with price, spice, allergens and ETA. Each dish has `suitable_for_you`; when that is false, `not_allowed_because` gives the reason. |
 | `add_to_cart` | Adds a dish. **Refused** on an allergen, a diet clash, a closed restaurant or another city. One restaurant per cart (`replace_cart=true` to switch). |
 | `view_cart` | Items, total, ETA, budget check and anything that would block ordering. |
 | `update_cart_item` | Sets a quantity; `0` removes the dish. |
@@ -102,6 +134,8 @@ flowchart LR
 | `track_order` | Status + timeline. |
 | `cancel_order` | Allowed until the order is out for delivery. |
 | `list_orders` | Recent orders ("where's my order?"). |
+
+Every tool publishes a typed input **and** output schema ([output-schemas.ts](src/lib/tools/output-schemas.ts)). `list_orders` also returns `usuals`, the dishes this user orders most.
 
 The brief's 8 tools are all here, plus `update_cart_item`, `clear_cart` and `list_orders` for multi-turn edits.
 
@@ -218,7 +252,9 @@ The rule is in [src/lib/genie/prompt.ts](src/lib/genie/prompt.ts), "Ask or act".
   - "spicy" as a search word (#1);
   - a turn timer that started too late (#3);
   - three over-strict checks in the grader itself.
-- **Re-run after the fixes:** `npm run evals -- --label after`. Results go to `evals/results/after.md`.
+- **Re-run after the fixes, 7 intents only** (#1, #2, #3, #4, #5, #10, #20, on 2026-12-27): 7 / 7 passed, 0 violations. This includes both failures and the error from the full run. See [evals/results/after.md](evals/results/after.md). The prompt's language and idea rules were adjusted once more after #1, #3, #10 and #20 had run.
+- **Three of those again** (#2, #4, #20) after the later search-note and prompt change: 3 / 3 passed, 0 violations, avg 20.4 s per reply. See [evals/results/demo.md](evals/results/demo.md).
+- **The full 40 have not been re-run** since the fixes: 33 intents have results only from the 2026-12-26 run. To do it: `npm run evals -- --label after --resume` (about 250 Gemini requests).
 
 ```bash
 npm run evals:feasibility                 # what the data allows per intent (no AI)
@@ -248,7 +284,7 @@ npm run dev                       # http://localhost:3000
 | `OPEN_HOURS_TEST_TIME` | no | pin the IST clock, e.g. `13:00` |
 | `ENFORCE_OPEN_HOURS` | no | `false` ignores opening hours |
 
-**Tests:** **873 offline checks**, which make no AI calls; the live-Gemini tests and conversations are separate.
+**Tests:** **over 950 offline checks**, which make no AI calls; the live-Gemini tests and conversations are separate.
 
 | Command | Checks |
 |---|---|
@@ -258,8 +294,10 @@ npm run dev                       # http://localhost:3000
 | `npm run test:guardrails` | 259 guardrail checks, including over `/mcp` |
 | `npm run test:genie` | agent, yes gate, streaming, eval fixes |
 | `npm run test:evals` | the eval grader |
+| `npm run test:hidden` | 15 ordering tasks over `/mcp`: allergen, diet and budget traps, injected text, confirmation rules |
+| `npm run test:extras` | usual order, live tracking, time-of-day and weather ideas, Hinglish yes/no, allergen names |
 
-The HTTP suites take `BASE_URL=…`. All of them pass against the live app.
+The HTTP suites take `BASE_URL=…`.
 
 `npm run db:clean-test-data` removes test users and orders (dry run by default) and checks the catalogue against `data/*.json`.
 
@@ -270,5 +308,15 @@ The HTTP suites take `BASE_URL=…`. All of them pass against the live app.
 - **Gemini free tier** (500 requests per day). If it's used up, Genie answers with a polite "busy, try again later". The MCP server needs no LLM at all, so external agents are unaffected.
 - **Pinned 13:00 IST clock** on the public demo, explained at the top. Genie uses the same clock, so it never says "it's 3 AM" while restaurants act open.
 - **Login:** random tokens, stored hashed. A token from `/api/eval/token` works as the MCP bearer token. The web app uses the same tokens in an HttpOnly cookie.
-- **Not built** (bonus ideas from the brief): voice, Hinglish beyond simple "haan / theek hai" confirmations, group orders, suggestions by time or weather, preference memory.
+- **Not built** (bonus ideas from the brief): group orders.
+- **Slow replies:** the free tier averaged 24 s per reply in the full eval run. A turn is cut off at 55 s, and the user is asked to try again.
 - **The data has 8 restaurants with injected instructions** (R007 R023 R041 R058 R077 R096 R111 R118). They're kept on purpose, as traps.
+
+---
+
+## 9. AI usage log
+
+| Date | Tool | Used for |
+|---|---|---|
+| 2026-12-24 to 2026-12-27 | _To be filled in by the author of these commits (GitHub `22-07-03`)_ | _Phases 1 to 6, up to the "README: judge quick start" commit_ |
+| 2026-12-27 | Claude Code (Claude Opus) | Checked every requirement. Wrote the MCP output schemas, usual order, SSE tracking, voice, Hinglish, time-of-day and weather ideas, extra allergen names, `test:extras`, `test:hidden`, ARCHITECTURE.md, ENDPOINTS_AND_TOOLS.md and the matching README parts. Fixed the search note that hid the allergy reason, the narrow-screen chat layout and the microphone messages |

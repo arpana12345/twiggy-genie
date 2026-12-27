@@ -30,11 +30,13 @@ const YES_PHRASES = [
   "go ahead", "place it", "place the order", "place order", "order it", "book it", "do it",
   "sounds good", "looks good", "looks fine", "all good", "theek hai", "thik hai", "kar do", "karo",
   "lets go", "let's go", "go for it",
+  "kar dijiye", "kar dijiyega", "mangwa do", "manga do", "bhej do", "ठीक है", "कर दो", "कर दीजिए", "मंगवा दो",
 ];
 const YES_WORDS = new Set([
   "yes", "yess", "yesss", "yeah", "yea", "yep", "yup", "ya", "yah", "y", "ok", "okay", "okk", "okey", "k", "kk",
   "sure", "confirm", "confirmed", "confirming", "proceed", "haan", "haa", "han", "ha", "ji", "done", "correct",
-  "absolutely", "definitely", "alright", "perfect", "affirmative", "👍", "✅", "👌",
+  "absolutely", "definitely", "alright", "perfect", "affirmative", "bilkul",
+  "हाँ", "हां", "जी", "बिल्कुल", "👍", "✅", "👌",
 ]);
 /** Words that may sit next to a yes without changing it ("yes please, place the order now"). */
 const FILLER_WORDS = new Set([
@@ -44,12 +46,13 @@ const FILLER_WORDS = new Set([
   "i", "im", "i'm", "am", "a", "an", "hai", "theek", "thik", "kar", "karo", "chalo", "bhai", "ji", "yes,",
   "super", "cool", "awesome", "nice", "go-ahead", "that's", "thats", "me", "we", "us", "agree", "want",
   "pay", "ready", "really", "so", "very", "much", "just", "only", "already", "same", "fire", "away", "on",
+  "yaar", "ऑर्डर", "भाई", "यार",
 ]);
 /** Any of these means "not a clear yes" (hedging, changing the order, or saying no). */
 const STOP_WORDS = new Set([
   "no", "nope", "nah", "not", "dont", "don't", "do not", "wait", "hold", "stop", "cancel", "change", "instead",
   "but", "except", "without", "remove", "swap", "replace", "actually", "hmm", "hmmm", "later", "maybe", "wrong",
-  "add", "more", "less", "nahi", "nahin", "mat", "ruko", "rukna", "never", "if", "or", "unless", "first", "before",
+  "add", "more", "less", "nahi", "nahin", "nai", "mat", "नहीं", "मत", "रुको", "ruko", "rukna", "never", "if", "or", "unless", "first", "before",
   "after", "why", "what", "how", "which", "when", "who", "can", "could", "should", "would", "too", "expensive",
   "costly", "?", "reconsider", "rethink", "think", "nevermind", "never mind", "else", "another", "different",
 ]);
@@ -60,7 +63,7 @@ function normalize(text: string): string {
     .replace(/[’`]/g, "'")
     .replace(/(\d),(?=\d)/g, "$1") // 4,090 -> 4090
     .replace(/₹\s*/g, "₹ ")
-    .replace(/[!.,;:()"]+/g, " ")
+    .replace(/[!.,;:()"।]+/g, " ")
     .replace(/\?/g, " ? ")
     .replace(/\s+/g, " ")
     .trim();

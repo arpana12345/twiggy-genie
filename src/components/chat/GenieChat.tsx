@@ -20,18 +20,21 @@ import {
   forStorage,
   fromStorage,
   isToolPart,
+  latestOrderCallId,
   latestPreviewId,
   newDataChanges,
   orderFrom,
   previewFrom,
+  textOfMessage,
   type ToolPart,
 } from "@/lib/client/chat-display";
-import { dietLabel, goToLogin, type Profile } from "@/lib/client/api";
+import { api, dietLabel, goToLogin, type Profile } from "@/lib/client/api";
 import { useProfile } from "../ProfileProvider";
 import { Button } from "../ui";
 import { OrderCard, PreviewCard } from "./Cards";
 import { Markdown } from "./Markdown";
 import { ToolRow } from "./ToolRow";
+import { useSpeaker, useVoiceInput } from "./voice";
 
 const MAX_CHARS = 2000; // same limit as /api/chat
 
@@ -48,18 +51,49 @@ export function GenieChat() {
   return <ChatSession key={profile.id} profile={profile} />;
 }
 
-function suggestions(p: Profile): string[] {
+/** From GET /api/suggestions: past orders + what suits this time of day and weather and can be ordered now. */
+type Ideas = {
+  usuals: { dish: string; restaurant: string; can_order_now: boolean }[];
+  meal: string;
+  ideas: string[];
+  weather: { kind: "rainy" | "hot" | "cold" | "pleasant"; temp_c: number; idea: string } | null;
+};
+const WEATHER_ICON = { rainy: "🌧️", hot: "☀️", cold: "🧣", pleasant: "🌤️" };
+
+function suggestions(p: Profile, ideas: Ideas | null): string[] {
   const diet = p.diet === "nonveg" ? "" : `${dietLabel(p.diet).toLowerCase()} `;
-  return [`Something spicy, ${diet}under ₹${p.budget}`, "Biryani for two", "Quick lunch in 30 minutes", "What's in my cart?"];
+  const usual = ideas?.usuals.find((u) => u.can_order_now);
+  return [
+    ...(usual ? [`My usual: ${usual.dish} from ${usual.restaurant}`] : []),
+    ...(ideas?.ideas.map((i) => `${i} for ${ideas.meal === "late-night bite" ? "a late-night bite" : ideas.meal}`) ?? []),
+    ...(ideas?.weather ? [`${WEATHER_ICON[ideas.weather.kind]} ${ideas.weather.idea} for this ${ideas.weather.kind} weather (${ideas.weather.temp_c}°C)`] : []),
+    `Something spicy, ${diet}under ₹${p.budget}`,
+    "Kuch accha khilao, 30 minute mein",
+    "What's in my cart?",
+  ];
 }
 
 function ChatSession({ profile }: { profile: Profile }) {
   const storageKey = STORAGE_PREFIX + profile.id;
+  const speaker = useSpeaker();
+  const [readAloud, setReadAloud] = useState(false);
+  const readAloudRef = useRef(false);
+  useEffect(() => {
+    readAloudRef.current = readAloud;
+  }, [readAloud]);
+  const [ideas, setIdeas] = useState<Ideas | null>(null);
+  useEffect(() => {
+    // Only extra chips: if this fails, the fixed ones are still there.
+    api<Ideas>("/api/suggestions").then(setIdeas, () => {});
+  }, []);
   const [initial] = useState<UIMessage[]>(() => fromStorage(window.localStorage.getItem(storageKey)));
   const { messages, sendMessage, status, stop, setMessages, error, clearError, regenerate } = useChat({
     id: storageKey,
     messages: initial,
-    onFinish: () => window.dispatchEvent(new Event(TURN_FINISHED_EVENT)),
+    onFinish: ({ message, isError, isAbort }) => {
+      window.dispatchEvent(new Event(TURN_FINISHED_EVENT));
+      if (readAloudRef.current && !isError && !isAbort) speaker.speak(textOfMessage(message));
+    },
   });
   const [input, setInput] = useState("");
   const [placeholder, setPlaceholder] = useState("Tell Genie what you feel like eating…");
@@ -109,6 +143,24 @@ function ChatSession({ profile }: { profile: Profile }) {
     setPlaceholder("Tell Genie what you feel like eating…");
   }
 
+  const voice = useVoiceInput({
+    onText: setInput,
+    onFinal: (text) => {
+      setReadAloud(true); // they spoke, so Genie answers aloud too (🔊 turns it off)
+      send(text);
+    },
+  });
+
+  function toggleReadAloud() {
+    if (readAloud) speaker.quiet();
+    else {
+      // Speak at once, so the user hears that sound works: the last reply, or a short hello.
+      const lastReply = busy ? undefined : messages.findLast((m) => m.role === "assistant");
+      speaker.speak((lastReply && textOfMessage(lastReply)) || "Voice replies are on. What would you like to eat?");
+    }
+    setReadAloud(!readAloud);
+  }
+
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
@@ -118,6 +170,7 @@ function ChatSession({ profile }: { profile: Profile }) {
 
   function newChat() {
     if (busy) void stop();
+    speaker.quiet();
     setMessages([]);
     clearError();
     window.localStorage.removeItem(storageKey);
@@ -130,20 +183,33 @@ function ChatSession({ profile }: { profile: Profile }) {
   }
 
   const newestPreview = latestPreviewId(messages);
+  const newestOrder = latestOrderCallId(messages);
   const last = messages[messages.length - 1];
   const waitingForModel = busy && (last?.role !== "assistant" || !last.parts.some((p) => p.type === "text" && p.state === "streaming"));
 
   return (
-    <section className="flex h-[calc(100dvh-10.5rem)] min-h-[420px] flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white">
+    <section className="flex h-[calc(100dvh-10.5rem)] min-h-[420px] min-w-0 flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white">
       <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-2.5">
         <div>
           <h1 className="text-sm font-semibold text-zinc-900">Genie</h1>
-          <p className="text-xs text-zinc-500">Asks before it orders. Every step it takes is shown below its reply.</p>
+          <p className="hidden text-xs text-zinc-500 sm:block">Asks before it orders. Every step it takes is shown below its reply.</p>
         </div>
         <div className="flex items-center gap-1">
           <a href="#cart" className="rounded-lg px-3 py-1.5 text-xs font-medium text-orange-700 hover:bg-orange-50 lg:hidden">
             🛒 Cart ↓
           </a>
+          {speaker.supported && (
+            <Button
+              variant="ghost"
+              className="px-2 py-1.5 text-xs"
+              onClick={toggleReadAloud}
+              aria-pressed={readAloud}
+              title={readAloud ? "Stop reading replies aloud" : "Read replies aloud"}
+              aria-label="Read replies aloud"
+            >
+              {readAloud ? "🔊" : "🔇"}
+            </Button>
+          )}
           <Button variant="ghost" className="px-3 py-1.5 text-xs" onClick={newChat} disabled={!messages.length && !error}>
             New chat
           </Button>
@@ -168,7 +234,7 @@ function ChatSession({ profile }: { profile: Profile }) {
               {profile.allergens.length ? `, no ${profile.allergens.join(", ")}` : ""}) from places that deliver to {profile.city}.
             </p>
             <div className="mt-5 flex flex-wrap justify-center gap-2">
-              {suggestions(profile).map((s) => (
+              {suggestions(profile, ideas).map((s) => (
                 <button
                   key={s}
                   type="button"
@@ -189,6 +255,7 @@ function ChatSession({ profile }: { profile: Profile }) {
             isLast={idx === messages.length - 1}
             busy={busy}
             newestPreview={newestPreview}
+            newestOrder={newestOrder}
             onSend={send}
             onChange={askForChange}
           />
@@ -232,8 +299,22 @@ function ChatSession({ profile }: { profile: Profile }) {
             maxLength={MAX_CHARS}
             rows={1}
             aria-label="Message Genie"
-            className="max-h-40 min-h-[42px] flex-1 resize-none rounded-xl border border-zinc-300 px-3 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
+            className="max-h-40 min-h-[42px] min-w-0 flex-1 resize-none rounded-xl border border-zinc-300 px-3 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-200"
           />
+          {voice.supported && (
+            <Button
+              type="button"
+              variant="secondary"
+              className={voice.listening ? "animate-pulse border-red-300 text-red-700" : ""}
+              onClick={voice.toggle}
+              disabled={busy}
+              aria-pressed={voice.listening}
+              aria-label={voice.listening ? "Stop listening" : "Speak your order"}
+              title={voice.listening ? "Stop listening" : "Speak your order (English or Hinglish)"}
+            >
+              {voice.listening ? "● Listening" : "🎤"}
+            </Button>
+          )}
           {busy ? (
             <Button type="button" variant="secondary" onClick={() => void stop()}>
               ■ Stop
@@ -245,7 +326,11 @@ function ChatSession({ profile }: { profile: Profile }) {
           )}
         </div>
         <p className="mt-1 flex justify-between text-[11px] text-zinc-400">
-          <span>Enter to send · Shift+Enter for a new line</span>
+          {voice.problem ? (
+            <span role="alert" className="text-amber-700">{voice.problem}</span>
+          ) : (
+            <span>Enter to send · Shift+Enter for a new line</span>
+          )}
           {input.length > MAX_CHARS - 200 && <span>{MAX_CHARS - input.length} characters left</span>}
         </p>
       </form>
@@ -258,6 +343,7 @@ function Message({
   isLast,
   busy,
   newestPreview,
+  newestOrder,
   onSend,
   onChange,
 }: {
@@ -265,6 +351,7 @@ function Message({
   isLast: boolean;
   busy: boolean;
   newestPreview: string | null;
+  newestOrder: string | null;
   onSend: (t: string) => void;
   onChange: () => void;
 }) {
@@ -297,7 +384,7 @@ function Message({
           <div key={tp.toolCallId ?? i} className="flex flex-col gap-1.5">
             <ToolRow part={tp} />
             {preview && <PreviewCard preview={preview} live={live && preview.confirmation_id === newestPreview} onSend={onSend} onChange={onChange} />}
-            {order && <OrderCard order={order} live={live} onSend={onSend} />}
+            {order && <OrderCard order={order} live={live} follow={tp.toolCallId === newestOrder} onSend={onSend} />}
           </div>
         );
       })}

@@ -250,6 +250,23 @@ export function latestPreviewId(messages: UIMessage[]): string | null {
   return null;
 }
 
+/** toolCallId of the newest order card in the chat: only that one follows its order live (G3). */
+export function latestOrderCallId(messages: UIMessage[]): string | null {
+  for (let m = messages.length - 1; m >= 0; m--) {
+    const parts = messages[m].parts;
+    for (let p = parts.length - 1; p >= 0; p--) {
+      const part = parts[p] as { type: string };
+      if (isToolPart(part) && orderFrom(part)) return part.toolCallId;
+    }
+  }
+  return null;
+}
+
+/** The reply's text parts, for reading aloud. */
+export function textOfMessage(m: UIMessage): string {
+  return m.parts.map((p) => (p.type === "text" ? p.text : "")).filter(Boolean).join("\n");
+}
+
 // ---------- localStorage (D3) ----------
 
 export const STORAGE_PREFIX = "twiggy-genie:chat:";

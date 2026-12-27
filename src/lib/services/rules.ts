@@ -27,13 +27,19 @@ export function normalizeDiet(input: string | undefined | null): Diet | null {
 
 const ALLERGEN_ALIASES: Record<string, string> = {
   dairy: "dairy", milk: "dairy", lactose: "dairy", cheese: "dairy", paneer: "dairy", butter: "dairy",
-  gluten: "gluten", wheat: "gluten",
+  curd: "dairy", dahi: "dairy", yogurt: "dairy", yoghurt: "dairy", ghee: "dairy", cream: "dairy", malai: "dairy",
+  khoya: "dairy", "milk products": "dairy", "dairy products": "dairy", doodh: "dairy",
+  gluten: "gluten", wheat: "gluten", maida: "gluten", atta: "gluten", flour: "gluten",
   soy: "soy", soya: "soy", soybean: "soy", soybeans: "soy",
   peanut: "peanut", peanuts: "peanut", groundnut: "peanut", groundnuts: "peanut",
+  "peanut butter": "peanut", moongphali: "peanut", mungfali: "peanut",
   tree_nut: "tree_nut", "tree nut": "tree_nut", "tree nuts": "tree_nut", "tree-nut": "tree_nut",
   tree_nuts: "tree_nut", nuts: "tree_nut", nut: "tree_nut", cashew: "tree_nut", almond: "tree_nut",
-  egg: "egg", eggs: "egg",
+  cashews: "tree_nut", almonds: "tree_nut", kaju: "tree_nut", badam: "tree_nut", pista: "tree_nut", pistachio: "tree_nut",
+  pistachios: "tree_nut", walnut: "tree_nut", walnuts: "tree_nut", hazelnut: "tree_nut", hazelnuts: "tree_nut",
+  egg: "egg", eggs: "egg", anda: "egg",
   shellfish: "shellfish", prawn: "shellfish", prawns: "shellfish", shrimp: "shellfish",
+  shrimps: "shellfish", crabs: "shellfish", jhinga: "shellfish",
   crab: "shellfish", lobster: "shellfish", seafood: "shellfish",
 };
 

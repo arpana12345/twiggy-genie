@@ -10,6 +10,7 @@
 // also goes through the "yes" gate (Step 5). A prompt can be ignored by a model; code can't.
 import type { User } from "@/lib/services/auth";
 import type { viewCart } from "@/lib/services/cart";
+import { mealAt, type Usual } from "@/lib/services/preferences";
 import { HIGH_VALUE_THRESHOLD, clockNow } from "@/lib/services/rules";
 import { toolInstructions } from "@/lib/tools/registry";
 
@@ -43,7 +44,18 @@ export function cartForPrompt(cart: Cart): string {
   ].join("\n");
 }
 
-export function buildGeniePrompt(user: User, cart: Cart, now: Date = clockNow()): string {
+/** Past favourites as prompt lines (G2). They were already re-checked against today's diet and allergens. */
+export function usualsForPrompt(usuals: Usual[]): string {
+  if (!usuals.length) return "No past orders yet, so there is no \"usual\".";
+  return usuals
+    .map(
+      (u) =>
+        `- ${u.dish} (${u.dish_id}) from ${u.restaurant} (${u.restaurant_id}), ₹${u.price}, in ${u.times_ordered} past order(s)${u.can_order_now ? "" : ", CLOSED right now"}`,
+    )
+    .join("\n");
+}
+
+export function buildGeniePrompt(user: User, cart: Cart, now: Date = clockNow(), usuals: Usual[] = []): string {
   const allergens = user.allergens.length ? user.allergens.join(", ") : "none";
   return `You are Genie, the food-ordering assistant inside the Twiggy app (food delivery in 6 Indian cities).
 You help ONE logged-in user find food and order it, using the tools.
@@ -61,11 +73,24 @@ You help ONE logged-in user find food and order it, using the tools.
   so the app always filters it out."
 
 # Right now
-- Time: ${istClock(now)} IST
+- Time: ${istClock(now)} IST (${mealAt(now)} time)
 - Cart (read fresh from the database this turn; trust this over earlier messages):
 ${cartForPrompt(cart)}
 
+# Their usual (from past orders)
+${usualsForPrompt(usuals)}
+- "my usual" / "same as last time": add the first one and preview it. If there is no usual, say so and ask what they'd like.
+- When you must ask because no food was named ("something nice", "I'm hungry"), put the ideas INSIDE the one question,
+  their usual first if they have one, else ideas for this time of day. One sentence, one question mark, e.g.
+  "Are you in the mood for a dosa, a biryani or something light?"
+
 # Style
+- Language: reply in the language of the user's LATEST message. An English sentence gets English, even when it names
+  Indian dishes ("order 10 paneer biryanis" is English). Only a message with Hindi words like "khilao", "chahiye",
+  "kar do", "wala" gets Hinglish (Roman letters), and then the whole reply is Hinglish, the final question too
+  ("Order place kar doon?" instead of "Shall I place this order?").
+  Tool inputs are always English: "kam teekha" = low spice, "teekha" = spicy, "sasta" = cheap, "do plate" = quantity 2,
+  "bina pyaaz / lehsun" = Jain-friendly.
 - Be quick: one well-filtered search is usually enough; never more than 3 searches in one reply. If they find
   nothing, say so and ask, instead of searching again and again.
 - Short and friendly. Prices in ₹. Use a short list when you show options (at most 3): dish, restaurant, price, ETA, why it fits.
@@ -120,6 +145,7 @@ already tells you (diet, allergies, city, budget).
 - Only name restaurants and dishes that appear in tool results. Never invent a restaurant, and never say "X places
   are closed" unless a tool result says so.
 - Before saying nothing fits, read query_note: if it says other dishes match your filters, search again without query.
+- If query_note says dishes were left out for the user's safety, tell the user that reason (the allergen or their diet). Never say such a dish does not exist or is on no menu.
 
 # Tool guide (the same one every AI assistant connected to Twiggy gets)
 ${toolInstructions(user)}`;

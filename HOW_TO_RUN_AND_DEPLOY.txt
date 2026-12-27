@@ -1,0 +1,151 @@
+=====================================================================
+TWIGGY GENIE - HOW TO RUN IT AND DEPLOY IT ON YOUR OWN VERCEL
+=====================================================================
+
+WHAT IS IN THIS ZIP
+  The full app (Next.js) WITHOUT node_modules and without the .next
+  build folder (both are re-created by npm). It INCLUDES .env.local,
+  which holds the database password and the Gemini key.
+  -> Keep .env.local private. Never commit it to GitHub (it is already
+     listed in .gitignore, so git skips it).
+
+  The database and Gemini key in .env.local are SHARED with the
+  original live site. Please do NOT run these commands on it:
+     npm run db:push   npm run db:seed   npm run db:clean-test-data
+  (they change or wipe the shared database).
+
+
+---------------------------------------------------------------------
+PART 1 - RUN IT ON YOUR LAPTOP  (~5 minutes)
+---------------------------------------------------------------------
+  1. Install Node.js 20 or newer:  https://nodejs.org  (LTS version)
+     Check:  node -v      -> must say v20.x or higher
+
+  2. Unzip, open a terminal INSIDE the unzipped folder (the one that has
+     package.json), then:
+
+        npm install
+        npm run check:env        <- must end with "All required settings are set."
+        npm run dev
+
+  3. Open http://localhost:3000 -> "Create an account".
+     Any email-shaped address works (nothing is sent), password 8+ chars.
+
+  TIP: restaurants follow real opening hours (India time). Between
+  02:00 and 10:00 IST almost everything is closed. To order at any hour:
+        OPEN_HOURS_TEST_TIME=13:00 npm run dev
+  (Windows PowerShell:  $env:OPEN_HOURS_TEST_TIME="13:00"; npm run dev)
+
+  Useful checks while it runs:
+     http://localhost:3000/api/health     -> "restaurants":120, "dishes":3000
+     npm run smoke:http                    -> REST API tests (needs the app running)
+
+
+---------------------------------------------------------------------
+PART 2 - DEPLOY ON YOUR OWN VERCEL  (~15 minutes)
+---------------------------------------------------------------------
+  STEP A - Put the code in YOUR GitHub repo
+    The zip has a .git folder that still points to the original repo.
+    Point it at your own:
+      1. github.com -> New repository -> Public -> leave "Add a README",
+         ".gitignore", "license" UNTICKED (must be empty).
+      2. In the unzipped folder:
+            git remote remove origin
+            git remote add origin https://github.com/<you>/<your-repo>.git
+            git push -u origin main
+         When git asks for a password, use a GitHub Personal Access
+         Token (Settings -> Developer settings -> Fine-grained token,
+         access to that repo, Contents: Read and write), NOT your
+         GitHub password.
+
+  STEP B - Create the Vercel project
+      1. vercel.com -> sign up / log in WITH GITHUB.
+         Choose the free "Hobby" plan. You do NOT need Pro or a card.
+      2. Add New... -> Project -> Import your repo.
+         If the repo is not listed: "Install" / "Adjust GitHub App
+         Permissions" -> choose your account -> Only select
+         repositories -> your repo -> Install.
+      3. Leave Framework = Next.js, Root Directory = ./ , build settings
+         as they are.
+      4. DO NOT click "Add Neon" / "Storage" / "Add database". It creates
+         a NEW EMPTY database and can overwrite DATABASE_URL -> the app
+         shows 0 restaurants.
+
+  STEP C - ENVIRONMENT VARIABLES   <<< the step that failed for us >>>
+    What went wrong for us: the first deploy failed with
+        "Error: DATABASE_URL is not set ..."
+    because no variable had been SAVED before the build. Fix:
+
+      1. Project -> Settings -> Environment Variables
+         (or the "Environment Variables" item in the left sidebar).
+      2. Click "Add Environment Variable".
+      3. Open .env.local in a text editor and copy these 5 lines
+         (use YOUR values from the file; the last line add by hand):
+
+            DATABASE_URL=postgresql://...            (the whole long line)
+            GOOGLE_GENERATIVE_AI_API_KEY=...
+            LLM_PROVIDER=google
+            LLM_MODEL=gemini-3.5-flash-lite
+            OPEN_HOURS_TEST_TIME=13:00
+
+         EASY WAY: click in the first "Key" box and PASTE all lines at
+         once (Cmd+V / Ctrl+V). Vercel splits them into rows by itself.
+         Then delete any extra rows (e.g. GROQ_API_KEY if empty,
+         AUTH_SECRET - not used) and comment lines.
+      4. For every row:
+           - Key exactly as above (no spaces)
+           - Value WITHOUT quotes " "
+           - Environments: Production ticked (Production + Preview is fine)
+           - Type "Secret" is fine
+      5. Click SAVE. The list must now show all 5 names.
+         ("Needs Attention" / a warning icon next to a secret is only a
+          hint, it does not break the deploy.)
+      6. Variables only work in a NEW build:
+           Deployments -> "..." on the latest one -> Redeploy.
+         (Or click "Redeploy" in the blue pop-up after saving.)
+
+  STEP D - Make the site PUBLIC   <<< second thing that blocked us >>>
+    By default Vercel puts a login wall ("Vercel Authentication") in
+    front of the site. Everyone except you gets a Vercel login page,
+    and /mcp + /api/eval/token cannot be used.
+      Settings -> Deployment Protection -> Vercel Authentication
+      ("Require Log In") -> switch OFF -> Save.
+    No redeploy needed.
+
+  STEP E - Check it
+      Your address is on the project Overview -> Domains, e.g.
+      https://<project>-<team>.vercel.app
+      Open  https://<your-address>/api/health  -> you should see
+        "database":{"ok":true,"restaurants":120,"dishes":3000}
+        "llm":{"key_set":true}   "open_hours":{"time_ist":"13:00" ...}
+      Then get a test token (the MCP bearer token):
+        curl -s -X POST https://<your-address>/api/eval/token \
+          -H 'Content-Type: application/json' \
+          -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+
+  AFTER THAT
+    - Every `git push` to main redeploys automatically.
+    - Changed a variable (e.g. a new Gemini key)? Edit it in Settings ->
+      Environment Variables, then Deployments -> Redeploy.
+
+
+---------------------------------------------------------------------
+PROBLEMS WE HIT AND THE FIX  (quick list)
+---------------------------------------------------------------------
+  "DATABASE_URL is not set" in the build log
+      -> variables not saved / Production not ticked -> Step C, Redeploy.
+  Every page redirects to a Vercel login (HTTP 302)
+      -> Step D, turn Vercel Authentication off.
+  /api/health shows 0 restaurants or "database not reachable"
+      -> wrong DATABASE_URL (quotes? cut short? Neon integration added
+         its own?) -> fix the value, Redeploy.
+  Genie chat says "busy, try again later"
+      -> Gemini free tier allows ~500 requests per day; it resets around
+         13:30 IST. Or use your own key (aistudio.google.com -> Get API
+         key) in GOOGLE_GENERATIVE_AI_API_KEY, then Redeploy.
+  "Restaurant is closed" for almost everything
+      -> it is night in India; set OPEN_HOURS_TEST_TIME=13:00.
+  git push asks for a password and refuses it
+      -> use a Personal Access Token, not the GitHub password (Step A).
+
+  More detail on the app itself (tools, guardrails, evals): README.md

@@ -81,7 +81,7 @@ async function main() {
     check("a dish name still filters normally ('dosa': restaurant or dish named dosa), nothing ignored", plain.result_count > 0 && !("ignored_query_words" in plain) && plain.restaurants.every((r) => /dosa/i.test(r.name) || r.top_matching_dishes.every((d) => /dosa/i.test(d.name))), plain.restaurants.map((r) => r.name));
     const ch = await mk({ diet: "nonveg", allergens: ["shellfish"], city: "Chennai" });
     const prawn = await searchRestaurants(ch, { query: "prawn curry" });
-    check("'prawn curry' + shellfish allergy: 0 results AND a query_note saying other filters match", prawn.result_count === 0 && /No dish or restaurant name matches "prawn curry"\. \d+ open restaurant/.test(prawn.query_note ?? ""), prawn.query_note);
+    check("'prawn curry' + shellfish allergy: 0 results AND a query_note giving the real reason (shellfish), plus other options", prawn.result_count === 0 && /"prawn curry" exist but were left out .*allergen: shellfish.* \d+ open restaurant/.test(prawn.query_note ?? ""), prawn.query_note);
 
     section("PHASE 5 FIX A1 - 'closed right now' only names closed places that MATCH (evals #10, #20)");
     const hyd = await mk({ diet: "veg", allergens: ["soy"], city: "Hyderabad" });

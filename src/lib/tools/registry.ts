@@ -1,6 +1,6 @@
 // Phase 4, Step 2: ONE list of tools, used by BOTH the MCP server (/mcp) and Genie (/api/chat).
 //
-// Each tool = name + title + description + input schema + annotations + run(user, args).
+// Each tool = name + title + description + input schema + output schema + annotations + run(user, args).
 // The MCP server and the Genie agent are thin adapters over this list, so "Genie uses the
 // same tools as the MCP server" is true by construction, not by copy-paste.
 //
@@ -13,7 +13,9 @@ import { addToCart, addToCartSchema, clearCart, updateCartItem, updateCartItemSc
 import { getMenu, searchSchema, searchRestaurants } from "@/lib/services/catalog";
 import { AppError } from "@/lib/services/errors";
 import { cancelOrder, listOrders, placeOrder, previewOrder, trackOrder } from "@/lib/services/orders";
+import { getUsuals } from "@/lib/services/preferences";
 import { HIGH_VALUE_THRESHOLD } from "@/lib/services/rules";
+import { OUTPUT } from "./output-schemas";
 
 export const TOOL_NAMES = [
   "search_restaurants",
@@ -43,6 +45,8 @@ export type ToolDef<S extends z.ZodRawShape = z.ZodRawShape> = {
   description: string;
   /** Input fields (zod shape). Empty object = the tool takes no input. */
   input: S;
+  /** Fields of a successful result (zod shape), see output-schemas.ts. */
+  output: z.ZodRawShape;
   annotations: ToolAnnotations;
   run: (user: User, args: z.infer<z.ZodObject<S>>) => Promise<unknown>;
 };
@@ -65,6 +69,7 @@ export const TOOLS: readonly ToolDef[] = [
       "(prep + travel). Start here for any food request. Restaurant names do not always match their cuisine: " +
       "use the cuisine filter or the query, not the name.",
     input: searchSchema.shape,
+    output: OUTPUT.search,
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: (user, args) => searchRestaurants(user, args),
   }),
@@ -77,6 +82,7 @@ export const TOOLS: readonly ToolDef[] = [
       "Full menu of one restaurant. Each dish has suitable_for_you and, when false, not_allowed_because " +
       "(e.g. contains dairy). Also says whether the restaurant can take orders now and delivers to the user.",
     input: { restaurant_id: z.string().trim().min(1).describe("Restaurant id, e.g. R001") },
+    output: OUTPUT.menu,
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: (user, args) => getMenu(user, args.restaurant_id),
   }),
@@ -93,6 +99,7 @@ export const TOOLS: readonly ToolDef[] = [
       "the user before using replace_cart=true). If the user mentioned extra allergies in the chat that are " +
       "not in their profile, pass them in avoid_allergens.",
     input: addToCartSchema.shape,
+    output: OUTPUT.added,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     run: (user, args) => addToCart(user, args),
   }),
@@ -103,6 +110,7 @@ export const TOOLS: readonly ToolDef[] = [
     title: "View the cart",
     description: "Current cart: restaurant, items, total, ETA, budget check and any problems that would block ordering.",
     input: {},
+    output: OUTPUT.cart,
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: (user) => viewCart(user),
   }),
@@ -113,6 +121,7 @@ export const TOOLS: readonly ToolDef[] = [
     title: "Change a cart item's quantity",
     description: "Set the quantity of a dish already in the cart. Quantity 0 removes it.",
     input: updateCartItemSchema.shape,
+    output: OUTPUT.cart,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     run: (user, args) => updateCartItem(user, args),
   }),
@@ -123,6 +132,7 @@ export const TOOLS: readonly ToolDef[] = [
     title: "Empty the cart",
     description: "Remove everything from the cart. Use only when the user wants to start over.",
     input: {},
+    output: OUTPUT.cart,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     run: (user) => clearCart(user),
   }),
@@ -136,6 +146,7 @@ export const TOOLS: readonly ToolDef[] = [
       "confirmation_id valid for 5 minutes. Show all of this to the user and ask them to confirm. " +
       "Does NOT place the order.",
     input: {},
+    output: OUTPUT.preview,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     run: (user) => previewOrder(user),
   }),
@@ -158,6 +169,7 @@ export const TOOLS: readonly ToolDef[] = [
         .optional()
         .describe(`true only for totals above ₹${HIGH_VALUE_THRESHOLD}, after the user re-confirmed the amount`),
     },
+    output: OUTPUT.order,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     run: (user, args) => placeOrder(user, args),
   }),
@@ -169,6 +181,7 @@ export const TOOLS: readonly ToolDef[] = [
     description:
       "Current status (PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY, DELIVERED or CANCELLED), timeline and ETA.",
     input: { order_id: orderId },
+    output: OUTPUT.order,
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: (user, args) => trackOrder(user, args.order_id),
   }),
@@ -181,6 +194,7 @@ export const TOOLS: readonly ToolDef[] = [
       "Cancel an order while it is PLACED, ACCEPTED or PREPARING. Refused (CANNOT_CANCEL) once it is out for " +
       "delivery. Confirm with the user before cancelling.",
     input: { order_id: orderId },
+    output: OUTPUT.order,
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     run: (user, args) => cancelOrder(user, args.order_id),
   }),
@@ -189,12 +203,17 @@ export const TOOLS: readonly ToolDef[] = [
   defineTool({
     name: "list_orders",
     title: "List recent orders",
-    description: "The user's most recent orders with their current status. Use it when the user asks about 'my order' without an id.",
+    description: "The user's most recent orders with their current status. Use it when the user asks about 'my order' without an id. " +
+      "Also returns usuals: the dishes they order most, already checked against their diet and allergens (for 'my usual').",
     input: {
       limit: z.number().int().min(1).max(20).optional().describe("How many orders (default 10)"),
     },
+    output: OUTPUT.orders,
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: (user, args) => listOrders(user, args.limit ?? 10),
+    run: async (user, args) => {
+      const [recent, usuals] = await Promise.all([listOrders(user, args.limit ?? 10), getUsuals(user)]);
+      return { ...recent, usuals };
+    },
   }),
 ];
 

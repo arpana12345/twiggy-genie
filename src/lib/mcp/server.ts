@@ -10,6 +10,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { createLogger } from "@/lib/debug";
 import type { User } from "@/lib/services/auth";
+import { mcpOutputSchema } from "@/lib/tools/output-schemas";
 import { TOOLS, callTool, toolInstructions, type ToolOutcome } from "@/lib/tools/registry";
 
 const log = createLogger("mcp:tool");
@@ -52,6 +53,7 @@ export function createMcpServer(user: User): McpServer {
         title: def.title,
         description: def.description,
         ...(hasInput ? { inputSchema: def.input } : {}),
+        outputSchema: mcpOutputSchema(def.output),
         annotations: def.annotations,
       },
       // The SDK has already checked args against inputSchema before calling us.

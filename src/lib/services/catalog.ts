@@ -159,8 +159,11 @@ export async function searchRestaurants(user: User, rawInput: unknown) {
   const terms = words.filter((t) => !DESCRIBING_WORDS.has(t));
   const limit = input.limit ?? 8;
 
-  /** Restaurants in the city with at least one safe dish matching the filters (and `useTerms`, if any). */
-  const matchAll = (useTerms: string[]) => {
+  /**
+   * Restaurants in the city with at least one safe dish matching the filters (and `useTerms`, if any).
+   * `unsafe` turns the safety check round: only the dishes this user must NOT have (used to explain an empty result).
+   */
+  const matchAll = (useTerms: string[], unsafe = false) => {
     const found = [];
     for (const r of cat.restaurants.values()) {
       if (r.city !== city) continue;
@@ -170,7 +173,7 @@ export async function searchRestaurants(user: User, rawInput: unknown) {
       const restaurantText = `${r.name} ${r.cuisine}`.toLowerCase();
       const restaurantMatchesQuery = useTerms.length > 0 && useTerms.every((t) => restaurantText.includes(t));
       const matches = (cat.dishesByRestaurant.get(r.id) ?? []).filter((d) => {
-        if (dishBlockReasons(effectiveUser, d).length) return false;
+        if (dishBlockReasons(effectiveUser, d).length > 0 !== unsafe) return false;
         if (input.max_price !== undefined && d.price > input.max_price) return false;
         if (input.min_spice !== undefined && d.spiceLevel < input.min_spice) return false;
         if (input.max_spice !== undefined && d.spiceLevel > input.max_spice) return false;
@@ -211,7 +214,12 @@ export async function searchRestaurants(user: User, rawInput: unknown) {
   let queryNote: string | undefined;
   if (terms.length && !open.length) {
     const withoutQuery = matchAll([]).filter((f) => f.orderable.ok).length;
-    queryNote = withoutQuery
+    // The dish exists but is unsafe for this user: give the real reason, not "it is not on any menu".
+    const leftOut = matchAll(terms, true).filter((f) => f.orderable.ok).flatMap((f) => f.matches);
+    const reasons = [...new Set(leftOut.flatMap((d) => dishBlockReasons(effectiveUser, d)))];
+    queryNote = leftOut.length
+      ? `Dishes matching "${terms.join(" ")}" exist but were left out for this user's safety: ${reasons.join("; ")}. Tell the user this reason; do not say the dish is not available anywhere, and do not offer to add it. ${withoutQuery} open restaurant(s) match the other filters: search again without query (or with another dish name) for safe options.`
+      : withoutQuery
       ? `No dish or restaurant name matches "${terms.join(" ")}". ${withoutQuery} open restaurant(s) match your other filters: search again without query (or with another dish name) to see them.`
       : `No dish or restaurant name matches "${terms.join(" ")}", and nothing open matches the other filters either.`;
   }

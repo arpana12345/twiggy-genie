@@ -9,6 +9,7 @@ import { APICallError, RetryError, convertToModelMessages, isStepCount, streamTe
 import { createLogger } from "@/lib/debug";
 import type { User } from "@/lib/services/auth";
 import { viewCart } from "@/lib/services/cart";
+import { getUsuals } from "@/lib/services/preferences";
 import { genieModel } from "./model";
 import { buildGeniePrompt } from "./prompt";
 import { genieTools, type GenieToolCall, type GenieToolOptions } from "./tools";
@@ -84,8 +85,13 @@ export async function runGenieTurn(opts: GenieTurnOptions) {
   const toolCalls: GenieToolCall[] = [];
   const guard = withSearchCap(opts.guard ?? yesGate(user, history));
   const tools = genieTools(user, { guard, onCall: (c) => toolCalls.push(c) });
-  const cart = await withDeadline(viewCart(user), deadline);
-  const system = buildGeniePrompt(user, cart, opts.now);
+  // The usual is a nice-to-have: if reading it fails, the turn goes on without it.
+  const usualsOrNone = getUsuals(user).catch((e) => {
+    log.warn("could not read past orders", { user_id: user.id, error: e instanceof Error ? e.message : String(e) });
+    return [];
+  });
+  const [cart, usuals] = await Promise.all([withDeadline(viewCart(user), deadline), withDeadline(usualsOrNone, deadline)]);
+  const system = buildGeniePrompt(user, cart, opts.now, usuals);
   const messages = await convertToModelMessages(history, { tools, ignoreIncompleteToolCalls: true });
 
   log.info("turn start", {
